@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <xc.h>
 #include <sys/attribs.h>
+#include <stdbool.h>
 
 #pragma config FNOSC = FRCPLL        // Use Internal Fast RC oscillator with PLL
 #pragma config POSCMOD = OFF         // Disable Primary Oscillator (we're using FRC)
@@ -63,8 +64,8 @@ volatile unsigned int playing = 0;
 volatile unsigned int ball_position = 0;
 volatile unsigned int ball_direction = 0;
 
-volatile unsigned int player1_score = 14;
-volatile unsigned int player2_score = 9;
+volatile unsigned int player1_score = 0;
+volatile unsigned int player2_score = 0;
 volatile unsigned int current_display = 0;
 
 void Timer2_Init(void);
@@ -111,14 +112,16 @@ void Timer3_Init(int ball_speed) {
     PR3 = 15625*ball_speed;  // Whoever calls the timer has to say how fast the
                              // ball will move
     
-    IPC3bits.T3IP = 3;       // Interrupt priority level 2
-    IFS0bits.T3IF = 0;       // clear interrupt flag
-    IEC0bits.T3IE = 1;       // enable interrupt
-    T3CONbits.ON  = 1;       // turn on timer
+//    IPC3bits.T3IP = 3;       // Interrupt priority level 2
+//    IFS0bits.T3IF = 0;       // clear interrupt flag
+//    IEC0bits.T3IE = 1;       // enable interrupt
+//    T3CONbits.ON  = 1;       // turn on timer
 }
 
 /*
- * 
+ * This function is used to reset the timer 3 count and flag
+ * It then turns on timer3
+ * Other functions calling this then monitor the interrupt flag to do things
  */
 void delay_timer3() {
     TMR3 = 0;
@@ -127,42 +130,31 @@ void delay_timer3() {
     
 }
 
-void __ISR(_TIMER_3_VECTOR, IPL3SOFT) Timer3ISR(void)
-{
-    if (ball_position == 0) {
-        if (player2_button) {
-            ball_direction = 1;
-            ball_position += ball_direction;
-        } else {
-            player1_score += 1;
-            LATAbits.LATA0 = 0;
-            playing = 0;
-            T3CONbits.ON = 0;
-        }
-    } else if (ball_position == 7) {
-        if (player1_button) {
-            ball_direction = -1;
-            ball_position += ball_direction;
-        } else {
-            player2_score += 1;
-            LATAbits.LATA7 = 0;
-            playing = 0;
-            T3CONbits.ON = 0;
-        }
-    } else {
-        ball_position += ball_direction;
-    }
-    
-//    ball_position += ball_direction;
-    set_led();
-    
-    IFS0bits.T3IF = 0; // Clear Interrupt Flag
-}
-
+/*
+ * This just turns on the correct led based on the ping pong ball's position
+ * ANDing it with 0xFFFFFF00 maintains the other PORT A pins states
+ */
 void set_led() {
     LATA = (LATA & 0xFFFFFF00) | led_mask[ball_position];
 }
 
+/*
+ * 
+ */
+void check_scores() {
+    int score_difference = player1_score - player2_score;
+    if (player1_score > 10 && score_difference > 1) {
+        // Player 1 WINS!!!!!!
+    } 
+    if (player2_score > 10 && score_difference < -1) {
+        // Player 2 WINS!!!!!!
+    }
+}
+
+/*
+ * This is used to set which segments are activated based on what number we want
+ * displayed
+ */
 void show_digit(int digit)
 {
     unsigned char code = digit_code[digit];
@@ -315,30 +307,71 @@ void main(void) {
                 ball_speed = 4;
             }
             
+            Timer3_Init(ball_speed);
+            delay_timer3();
+            while (!IFS0bits.T3IF);
+            
             if (player1_button) {
-                ball_position = 6;
+                ball_position = 7;
                 ball_direction = -1;
                 playing = 1;
-                Timer3_Init(ball_speed);
+                set_led();
             } else if (player2_button) {
-                ball_position = 1;
+                ball_position = 0;
                 ball_direction = 1;
                 playing = 1;
-                Timer3_Init(ball_speed);
+                set_led();
             }
             
         }
-//        while (playing) {
-//            if (ball_position == 0) {
-//                ball_direction = 1;
-//            }
-//            if (ball_position == 7) {
-//                ball_direction = -1;
-//            }
-//            delay_timer3();
-//            while (IFS0bits.T3IF == 0);
-//            ball_position += ball_direction;
-//            set_led();
-//        }
+        while (playing) {
+            bool player2_hit = false;
+            bool player1_hit = false;
+            
+            ball_position += ball_direction;
+            set_led();
+            
+            delay_timer3();
+            
+            while (!IFS0bits.T3IF) {
+//                if (player2_button) {
+//                    if (ball_position == 0) {
+//                        player2_hit = true;
+//                        ball_direction = 1;
+//                    } else if (ball_position == 1) {
+//                        player2_hit = false;
+//                        IFS0bits.T3IF = 1;
+//                    }
+//                }
+//                if (player1_button) {
+//                    if (ball_position == 7) {
+//                        player1_hit = true;
+//                        ball_direction = -1;
+//                    } else if (ball_position == 6) {
+//                        player1_hit = false;
+//                        IFS0bits.T3IF = 1;
+//                    }
+//                }
+                if (ball_position == 0 && player2_button) {
+                    player2_hit = true;
+                    ball_direction = 1;
+                }
+                if (ball_position == 7 && player1_button) {
+                    player1_hit = true;
+                    ball_direction = -1;
+                }
+            }
+            T3CONbits.ON = 0;
+            
+            if (ball_position == 0 && !player2_hit) {
+                player1_score += 1;
+//                check_scores();
+                playing = 0;
+            } else if (ball_position == 7 && !player1_hit) {
+                player2_score += 1;
+//                check_scores();
+                playing = 0;
+            }
+        }
     }
 }
